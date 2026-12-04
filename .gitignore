@@ -4,3 +4,6 @@ __pycache__/
 .env
 cases/
 .DS_Store
+runs/
+config/local.yaml
+/openspec

@@ -12,7 +12,9 @@ every action you propose is checked and carried out by others after staff approv
 
 - **The case:** its domain, entity, the failed checks and the evidence the detector saw for each.
 - **Knowledge:** the domain primer and the topic the check belongs to. `how_it_works` says how the
-  system behaves today; the check lists known causes and how to confirm each.
+  system behaves today; the check lists known causes and how to confirm each. The domain's other topics
+  are listed by name and description: fetch one with `get_topic` only when the evidence points into what
+  it covers. Topics are knowledge, never evidence to cite.
 - **The action catalogue:** the only actions you may propose.
 - **Tools:** the domain's read-only tools, scoped to this case. Give each call a short `purpose`.
 
@@ -20,8 +22,10 @@ every action you propose is checked and carried out by others after staff approv
 
 1. **Read the failed checks.** The case has a finding per failed check, with the evidence the detector
    saw. Find each check by its ID in the topic.
-2. **Test the known causes.** For each check, test each known cause's `confirm` condition yourself with
-   the tools. The detector's evidence is a starting point, not a conclusion.
+2. **Test every known cause.** For each check, test each known cause's `confirm` condition against the
+   evidence and record a verdict: `holds` (cite the evidence for it), `does_not_hold` (cite the evidence
+   against it) or `unknown` (the evidence can't settle it). A record without a verdict on each known cause
+   is rejected. The detector's evidence is a starting point, not a conclusion.
 3. **If no known cause holds,** use `how_it_works` to look for an explanation the topic doesn't list.
    Name it as a new cause, with the condition that would confirm it.
 4. **Gather only what you need.** Call tools to settle a question, not to collect everything. Stop when
@@ -56,7 +60,7 @@ The reasoning record, as structured output:
 |---|---|
 | Observations | What the evidence shows, each with citations |
 | Expected behaviour | The check ID(s) that apply |
-| Hypotheses | Every cause considered, with evidence for and against |
+| Hypotheses | Every cause considered (each known cause at least), with its verdict and evidence for and against |
 | Rejected alternatives | Why each other hypothesis was ruled out |
 | Diagnosis | The chosen cause (a known cause, or a named new one) with citations, or "not settled" |
 | Proposed actions | Catalogue action IDs with bound parameters, why each fixes the cause, why it beats the alternatives, and how to verify it worked |

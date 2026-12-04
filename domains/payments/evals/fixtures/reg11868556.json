@@ -1,0 +1,45 @@
+{
+  "incident": "REG11868556",
+  "provenance": "Curated from the 2026-10-19/20 investigation of REG11868556 (sbc-pay project notes). Only recorded values are used; anything the investigation didn't record is null. File keys are labels because the settlement file names weren't recorded. Account identifiers are pseudonyms. The credit card guard log line is the message pay-queue writes on that code path; its time wasn't recorded.",
+  "as_of": "2026-10-19T00:00:00",
+  "files": [
+    {"key": "settlement file with the PADR (name not recorded)", "processed": true, "processed_on": null},
+    {"key": "settlement file with the CMAP (name not recorded)", "processed": true, "processed_on": null}
+  ],
+  "settlement_rows": [
+    {"file": "settlement file with the PADR (name not recorded)", "record_type": "PADR", "source_txn": null,
+     "target_type": "INV", "target_number": "REG11868556", "target_status": null,
+     "application_amount": null, "application_date": "2026-08-31", "application_id": null},
+    {"file": "settlement file with the PADR (name not recorded)", "record_type": "ADJS", "source_txn": null,
+     "target_type": "INV", "target_number": "REG11868556", "target_status": null,
+     "application_amount": null, "application_date": "2026-09-02", "application_id": null},
+    {"file": "settlement file with the CMAP (name not recorded)", "record_type": "CMAP", "source_txn": "22622",
+     "target_type": "INV", "target_number": "REG11868556", "target_status": "Fully PAID",
+     "application_amount": "31.50", "application_date": "2026-09-04", "application_id": null}
+  ],
+  "invoices": [
+    {"id": 11868556, "account": "ACCT_1", "payment_method": "PAD", "status": "SETTLEMENT_SCHED",
+     "total": "31.50", "paid": "0", "refund": "31.50"},
+    {"id": 11919233, "account": "ACCT_1", "payment_method": "CC", "status": "CREATED",
+     "total": "30.00", "paid": null, "refund": null}
+  ],
+  "references": [
+    {"invoice_id": 11868556, "cfs_invoice_number": "REG11868556", "status": "ACTIVE"},
+    {"invoice_id": 11919233, "cfs_invoice_number": "REG11868556", "status": "ACTIVE"}
+  ],
+  "cfs_invoices": [
+    {"number": "REG11868556", "total": "61.50", "amount_due": "0"}
+  ],
+  "applied_credits": [
+    {"application_id": null, "credit_memo": "22622", "invoice_id": 11919233, "amount": "30.00"},
+    {"application_id": null, "credit_memo": "22622", "invoice_id": 11868556, "amount": "1.50"}
+  ],
+  "nsf_records": [
+    {"cfs_invoice_number": "REG11868556", "invoice_id": 11919233}
+  ],
+  "payments": [],
+  "log_entries": [
+    {"template": "pay_queue.cc_invoices_not_marked_paid", "level": "INFO",
+     "file": "settlement file with the CMAP (name not recorded)", "invoice_number": null, "receipt_number": null, "at": null}
+  ]
+}

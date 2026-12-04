@@ -3,9 +3,9 @@ returned the debit and pay-queue raised an NSF. Changed values below are hypothe
 
 from __future__ import annotations
 
-from rcm_core.detectors import run_detector
-from rcm_payments.detectors import DETECTORS
-from rcm_payments.sources import FixtureSource
+from core.detectors import run_detector
+from payments.detectors import DETECTORS
+from payments.sources import FixtureSource
 from tests.conftest import FIXTURE
 
 PADR_FILE = "settlement file with the PADR (name not recorded)"

@@ -1,0 +1,34 @@
+[project]
+name = "registries-case-manager"
+version = "0.1.0"
+description = "Agentic case management for BC Registries: deterministic detectors, cases, and an investigating agent"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pyyaml>=6.0",
+    "jsonschema>=4.23",
+    "mcp==2.3.0",
+    "opentelemetry-api>=1.30",
+    "pydantic>=2.11",
+    "pydantic-ai-slim[mcp,openai]==2.66.0",
+    "google-auth[requests]>=2.40",
+]
+
+[project.scripts]
+payments-mcp = "payments.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "opentelemetry-sdk>=1.30",
+    "pytest>=8.3",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/core", "src/payments", "src/agent", "src/cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

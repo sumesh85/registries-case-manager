@@ -1,0 +1,48 @@
+# Payments action catalogue: what the agent may propose. Tiers are the core tiers (docs/design.md#actions).
+# Autonomy per (check × action) lives in action policy, not here. The executor re-checks preconditions.
+actions:
+  - id: notify_staff
+    tier: 0
+    does: Send staff the case file.
+  - id: open_dev_ticket
+    tier: 0
+    does: Open a dev ticket with the case file.
+  - id: mark_noise
+    tier: 0
+    does: Mark the case as noise.
+    undo: Reopen.
+  - id: link_cases
+    tier: 1
+    does: Link the case to another case.
+    undo: Unlink.
+  - id: requeue_settlement_file
+    tier: 1
+    does: Queue a settlement file for reconciliation again.
+    preconditions: [Cause fixed, File not being applied now]
+  - id: mark_invoices_paid
+    tier: 2
+    does: Settle the invoices on a CFS invoice number through the service layer.
+    preconditions: [CFS amount_due is 0 now]
+    undo: Revert status.
+  - id: revert_invoice_unsettled
+    tier: 2
+    does: Put a PAID invoice back to unsettled.
+    preconditions: [A reversal row exists, Invoice is PAID, CFS amount_due > 0]
+    undo: Restore PAID.
+  - id: reverse_nsf_fee
+    tier: 2
+    does: Reverse an NSF fee invoice.
+    preconditions: [Fee unpaid, NSF record on the same number]
+    undo: Recreate the fee.
+  - id: unfreeze_account
+    tier: 2
+    does: Unfreeze the PAD account and unlock it in auth.
+    preconditions: [No other NSF outstanding on the account]
+    undo: Re-freeze.
+  - id: waive_nsf_fee
+    tier: 3
+    does: Waive an NSF fee.
+    preconditions: [Business approval]
+  - id: draft_customer_message
+    tier: 3
+    does: Draft a message to the customer for staff to review and send.
