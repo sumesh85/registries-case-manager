@@ -20,7 +20,7 @@ def test_reg11868556_fails_the_check(bundle, as_of):
     assert result.bundle_hash == bundle.hash
     snap = result.findings[0].evidence
     assert snap["cfs_invoice"]["amount_due"] == "0"
-    assert {p[0]["id"] for p in snap["invoices_on_number"]} == {11868556, 11919233}
+    assert {i["invoice_id"] for i in snap["invoices_on_number"]} == {11868556, 11919233}
 
 
 def test_no_case_when_cfs_still_owes(bundle, as_of, fixture_data, write_fixture):

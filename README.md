@@ -8,7 +8,7 @@ policy.
 The core is domain-agnostic. Each system plugs in as a **domain pack** (data sources, detectors, tools,
 actions, knowledge topics). Payments (sbc-pay) is the first domain.
 
-**Status:** design done; building a thin POC slice (`cfs-paid-means-paydb-paid` and `no-silent-drop` on a replay fixture). Run the
+**Status:** design done; building toward a narrow demo (`cfs-paid-means-paydb-paid`, `no-nsf-on-refunded-invoice` and `no-flip-flop`). Run the
 tests with `uv run pytest`.
 
 - Design: [docs/design.md](docs/design.md)

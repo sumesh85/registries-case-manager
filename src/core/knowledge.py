@@ -46,10 +46,6 @@ class Topic:
     data: dict  # parsed topic.yaml
 
     @property
-    def topic_id(self) -> str:
-        return self.data["id"]
-
-    @property
     def checks(self) -> list[dict]:
         return self.data["checks"]
 
@@ -69,11 +65,6 @@ class Bundle:
         if check_id not in self.checks:
             raise KeyError(f"check {check_id} is not in the knowledge bundle")
         return self.checks[check_id]
-
-    def knowledge_for_check(self, check_id: str) -> list[Skill]:
-        """Primer and the check's topic, chosen by code from the check ID. Other topics are fetched by the model."""
-        self.check(check_id)
-        return [self.primer, self.topics[self.topic_of_check[check_id]].skill]
 
 
 def _read_skill(folder: Path, problems: list[str]) -> Skill | None:

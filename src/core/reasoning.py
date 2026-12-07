@@ -29,7 +29,8 @@ def _citation() -> dict[str, Any]:
     return {
         "type": "object", "additionalProperties": False, "required": ["result_id", "field", "value"],
         "properties": {"result_id": {"type": "string"}, "field": {"type": "string"},
-                       "value": {"type": "string", "description": "exactly as the result shows it"}},
+                       "value": {"type": ["string", "number", "boolean", "array", "null"],
+                                 "description": "exactly as the result shows it; null for a field that is null"}},
     }
 
 
@@ -109,8 +110,20 @@ def check_record(record: Any, schema: dict[str, Any], results: dict[str, Any], b
     """Every problem with the record; empty when it can be accepted. `results` maps result IDs to payloads."""
     errors = [f"schema: {'/'.join(map(str, e.path)) or 'record'}: {e.message[:200]}"
               for e in jsonschema.Draft202012Validator(schema).iter_errors(record)]
-    if errors:
-        return errors
+    try:
+        case_checks = schema["properties"]["expected_behaviour"]["items"]["enum"]  # the case's checks, per record_schema
+        errors += _content_errors(record, results, bundle, case_checks)
+    except (KeyError, TypeError, AttributeError, IndexError):
+        pass  # too malformed to check further; the schema errors say why
+    return errors
+
+
+def _content_errors(record: dict[str, Any], results: dict[str, Any], bundle: Bundle, case_checks: list[str]) -> list[str]:
+    """Problems beyond the schema, checked even when the schema fails so one repair can fix everything.
+    `case_checks` are the checks with an open finding in the case: each needs a diagnosis."""
+    diagnosed = {d["check_id"] for d in record["diagnoses"]}
+    errors = [f"diagnoses: no diagnosis for {c}; add one, with kind {NOT_SETTLED} if the evidence can't settle it"
+              for c in case_checks if c not in diagnosed]
     for d in record["diagnoses"]:
         causes = {c.get("id") for c in bundle.check(d["check_id"])["causes"]}
         if d["kind"] == KNOWN and d["cause_id"] not in causes:
@@ -126,7 +139,7 @@ def check_record(record: Any, schema: dict[str, Any], results: dict[str, Any], b
             errors.append(f"{where}: {problem}")
     for i, action in enumerate(record["proposed_actions"]):
         for p in action["parameters"]:
-            if str(p["value"]) != str(p["citation"]["value"]):
+            if _quoted(p["value"]) != _quoted(p["citation"]["value"]):
                 errors.append(f"proposed_actions[{i}] {p['name']}: the value differs from its citation")
     return errors
 
@@ -236,7 +249,15 @@ def _follow(node: Any, rest: list[str | int]):
             yield from _follow(v, rest)
 
 
-def _same(actual: Any, quoted: str) -> bool:
+def _quoted(value: Any) -> str:
+    """A cited value as text: a string as it is, a number, boolean or list as JSON (`11919233`, `true`, `[1]`)."""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _same(actual: Any, quoted: Any) -> bool:
+    if quoted is None:  # a quoted null matches only a field that is null
+        return actual is None
+    quoted = _quoted(quoted)
     if isinstance(actual, (dict, list)):
         # A whole list or object may be quoted as JSON; it counts only if every value matches.
         try:

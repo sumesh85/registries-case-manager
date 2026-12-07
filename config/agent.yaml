@@ -1,26 +1,28 @@
-# Investigator agent: model and budgets for the POC. Budgets set from the first replay runs
-# (domains/payments/notes/agent-evals-first-run.md): about 2x the largest run.
-# Start Ollama with an explicit context length, e.g. `OLLAMA_CONTEXT_LENGTH=16384 ollama serve`
-# (docs/notes/gemma4-serving.md): the knowledge alone is about 8.6k tokens.
+# Investigator agent on Gemma 4 26B A4B, Vertex AI pay-per-token (design D2 of add-investigator-agent).
+# Fixture data only: the runtime refuses any case that isn't from a fixture. Processing is in the US.
+# The GCP project comes from the untracked config/local.yaml (`gcp_project: <id>`). Authentication is a
+# short-lived token from Application Default Credentials (`gcloud auth application-default login`); any API key
+# in the config or the environment refuses the start.
 model:
-  name: gemma4:12b
-  digest: c7597fc90b86aff6965317f37dd5465402284e26382d9b4bf2dfe3ef1491f4b6
-  base_url: http://localhost:11434/v1
+  name: google/gemma-4-26b-a4b-it-maas   # no fixed version is published; each response's model name is recorded
+  location: global
   temperature: 0
   seed: 42
   max_tokens_per_call: 4096
-  reasoning_effort: none   # thinking off: in the spike it gave the same causes, faster
-  request_timeout_seconds: 300  # valid turns took under 2 minutes in the live runs
-instructions_as: system    # or `user`, for models without a system role
-budgets:
+  reasoning_effort: null   # thinking off (the model page lists it as not supported)
+  request_timeout_seconds: 300
+  rate_limit_retry_seconds: 30   # one retry of an HTTP 429 ("request queue is full"), logged; nothing else is retried
+cloud_allowlist:
+  - host: aiplatform.googleapis.com
+    location: global
+instructions_as: system
+budgets:                   # at most about 3 cents a run at these caps
   requests: 12
   tool_calls: 10
   input_tokens: 150000
   output_tokens: 12000
   wall_seconds: 1200
-  tool_retries: 3          # invalid or refused tool calls returned to the model before the run stops
+  tool_retries: 3
 result_cap_chars: 8000
-# Knowledge (docs/design.md): the case's own topic is loaded; the model may fetch other topics of the domain
-# from the index with get_topic, from the pinned bundle only.
 max_topic_fetches: 2
-knowledge_cap_chars: 12000   # a larger topic is refused, never truncated
+knowledge_cap_chars: 12000

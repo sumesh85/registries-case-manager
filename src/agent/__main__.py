@@ -17,7 +17,7 @@ from pathlib import Path
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from agent.config import check_served_digest, load_config  # noqa: E402
+from agent.config import load_config  # noqa: E402
 from agent.runtime import build_model, run_case, server_client  # noqa: E402
 from core.audit import DecisionLog  # noqa: E402
 from core.knowledge import load_bundle  # noqa: E402
@@ -34,9 +34,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--config", type=Path, default=REPO / "config/agent.yaml")
     parser.add_argument("--out", type=Path, default=REPO / "runs")
     args = parser.parse_args(argv)
+    if not args.case_store.exists():
+        sys.exit(f"no case store at {args.case_store}; open cases first with `python -m cli detect run`")
 
     config = load_config(args.config)
-    check_served_digest(config.model)
     bundle = load_bundle(REPO, args.domain)
     run_id = str(uuid.uuid4())
     command = [sys.executable, "-m", f"{args.domain}.mcp_server", "--case-store", str(args.case_store.resolve()),

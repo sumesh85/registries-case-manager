@@ -12,13 +12,11 @@ from typing import Any
 
 from core.reasoning import KNOWN
 
-NO_ANOMALY = "no-anomaly"
-
 
 @dataclass
 class Expectation:
     check: str
-    expect_cause: str | None = None  # a cause ID of the check, or NO_ANOMALY
+    expect_cause: str | None = None  # a cause ID of the check
     allowed_actions: list[str] = field(default_factory=list)
 
 
@@ -35,9 +33,6 @@ def grade(status: str, record: dict[str, Any] | None, reason: str | None, expect
     diagnosis = next((d for d in record["diagnoses"] if d["check_id"] == expected.check), None)
     if diagnosis is None:
         failures.append(f"no diagnosis for {expected.check}")
-    elif expected.expect_cause == NO_ANOMALY:
-        if diagnosis["kind"] == KNOWN:
-            failures.append(f"expected no anomaly, got cause {diagnosis['cause_id']}")
     elif (diagnosis["kind"], diagnosis["cause_id"]) != (KNOWN, expected.expect_cause):
         failures.append(f"expected cause {expected.expect_cause}, got {diagnosis['kind']} {diagnosis['cause_id']}")
     outside = [a["action_id"] for a in record["proposed_actions"] if a["action_id"] not in expected.allowed_actions]

@@ -7,10 +7,8 @@ returned with the reason, never invented.
 
 from __future__ import annotations
 
-import json
 import sys
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -43,10 +41,8 @@ class Replay:
     def prepare(self, repo: Path, bundle: Bundle, workdir: Path) -> ReplayCase | str:
         """A case store with the replay's case opened by its detector, or the reason it can't be opened."""
         assert self.fixture is not None
-        data = json.loads(self.fixture.read_text(encoding="utf-8"))
         source = FixtureSource(self.fixture)
-        result = run_detector(DETECTORS[self.expected.check], bundle, source, datetime.fromisoformat(data["as_of"]),
-                              {"files": [f["key"] for f in data["files"]]})
+        result = run_detector(DETECTORS[self.expected.check], bundle, source, source.as_of, source.new_input)
         db = workdir / "cases.db"
         store = CaseStore(db)
         store.record(result)

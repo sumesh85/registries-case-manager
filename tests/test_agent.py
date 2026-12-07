@@ -27,12 +27,12 @@ from tests.conftest import FIXTURE, REPO
 CMAP_FILE = "settlement file with the CMAP (name not recorded)"
 NUMBER = "REG11868556"
 CHECK = "cfs-paid-means-paydb-paid"
-DIGEST = "c7597fc90b86aff6965317f37dd5465402284e26382d9b4bf2dfe3ef1491f4b6"
+MODEL = "google/gemma-4-26b-a4b-it-maas"
 
 
 def config(**budgets) -> AgentConfig:
-    return AgentConfig(model=ModelConfig(name="gemma4:12b", digest=DIGEST, base_url="http://localhost:11434/v1"),
-                       budgets=Budgets(**budgets))
+    return AgentConfig(model=ModelConfig(name=MODEL, location="global", project="test-project"),
+                       budgets=Budgets(**budgets), cloud_allowlist=(("aiplatform.googleapis.com", "global"),))
 
 
 @pytest.fixture
@@ -57,10 +57,7 @@ def record(citations, cause_id="cc-guard"):
     return {"observations": [{"text": "CFS shows nothing owing", "citations": citations}],
             "expected_behaviour": [CHECK],
             "hypotheses": [{"check_id": CHECK, "cause_id": cause_id, "cause": "credit card guard", "verdict": "holds",
-                            "evidence_for": citations, "evidence_against": []},
-                           {"check_id": CHECK, "cause": "the other known cause",
-                            "cause_id": "cc-guard" if cause_id == "file-not-applied" else "file-not-applied",
-                            "verdict": "unknown", "evidence_for": [], "evidence_against": []}],
+                            "evidence_for": citations, "evidence_against": []}],
             "rejected_alternatives": [{"cause": "file not applied", "why": "the file was processed"}],
             "diagnoses": [{"check_id": CHECK, "kind": "known", "cause_id": cause_id, "citations": citations}],
             "proposed_actions": [], "uncertainty": "none"}
@@ -149,16 +146,16 @@ def test_quoted_list_counts_only_when_it_matches_exactly(schema, bundle):
 
 def test_every_known_cause_needs_a_verdict(schema, bundle):
     missing = record(GOOD)
-    missing["hypotheses"] = missing["hypotheses"][:1]
+    missing["hypotheses"] = []
     errors = reasoning.check_record(missing, schema, RESULTS, bundle)
-    assert any("no verdict on known cause file-not-applied" in e for e in errors)
+    assert any("no verdict on known cause cc-guard" in e for e in errors)
 
 
 def test_hypothesis_must_name_its_cause_id(schema, bundle):
     unnamed = record(GOOD)
-    unnamed["hypotheses"][1]["cause_id"] = None
+    unnamed["hypotheses"][0]["cause_id"] = None
     errors = reasoning.check_record(unnamed, schema, RESULTS, bundle)
-    assert any(e.startswith("schema: hypotheses/1/cause_id") for e in errors)
+    assert any(e.startswith("schema: hypotheses/0/cause_id") for e in errors)
     new = record(GOOD)
     new["hypotheses"].append({"check_id": CHECK, "cause_id": "none", "cause": "something else", "verdict": "unknown",
                               "evidence_for": [], "evidence_against": []})
@@ -167,7 +164,7 @@ def test_hypothesis_must_name_its_cause_id(schema, bundle):
 
 def test_verdict_needs_its_evidence_and_must_agree_with_the_diagnosis(schema, bundle):
     no_evidence = record(GOOD)
-    no_evidence["hypotheses"][1] |= {"verdict": "does_not_hold"}
+    no_evidence["hypotheses"][0] |= {"verdict": "does_not_hold", "evidence_against": []}
     assert any("cite the evidence against it" in e
                for e in reasoning.check_record(no_evidence, schema, RESULTS, bundle))
     contradicts = record(GOOD)
@@ -244,7 +241,7 @@ def test_accepted_run_with_result_ids_and_path(db, bundle):
     out = run(db, bundle, model)
     assert out.status == ACCEPTED and out.rejections == []
     assert [(p["result_id"], p["tool"]) for p in out.path] == [("r1", "get_case"), ("r2", "get_cfs_records")]
-    assert out.provenance["bundle_hash"] == bundle.hash and out.provenance["digest"] == DIGEST
+    assert out.provenance["bundle_hash"] == bundle.hash and out.provenance["model"] == MODEL
     assert "list_cases" not in {t.name for t in seen[0].function_tools}  # case tools only
 
 
@@ -359,31 +356,11 @@ def test_spans_carry_no_content_when_the_run_fails(db, bundle):
     assert spans and canary not in dump and "doesn't hold the quoted value" not in dump
 
 
-def test_ollama_model_asks_for_no_json_mode():
-    from agent.runtime import ollama_model
-    profile = ollama_model(config()).profile
-    assert profile["supports_json_object_output"] is False and profile["supports_json_schema_output"] is False
-
-
-# ---- configuration -------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("model, error", [
-    (ModelConfig(name="gemma4:latest", digest=DIGEST, base_url="http://localhost:11434/v1"), "moving alias"),
-    (ModelConfig(name="gemma4:12b", digest="", base_url="http://localhost:11434/v1"), "digest"),
-    (ModelConfig(name="gemma4:12b", digest=DIGEST, base_url="https://models.example.com/v1"), "private"),
-    (ModelConfig(name="gemma4:12b", digest=DIGEST, base_url="http://8.8.8.8:11434/v1"), "private"),
-])
-def test_unpinned_or_public_model_is_refused(model, error):
-    with pytest.raises(ConfigRefused, match=error):
-        check_static(AgentConfig(model=model, budgets=Budgets()))
-
-
 # ---- knowledge fetches ------------------------------------------------------------------------------------------
 
 
 def caps(**kw) -> AgentConfig:
-    return AgentConfig(model=config().model, budgets=Budgets(), **kw)
+    return AgentConfig(model=config().model, budgets=Budgets(), cloud_allowlist=config().cloud_allowlist, **kw)
 
 
 def topic(name):
@@ -504,3 +481,57 @@ def test_knowledge_fetch_that_cant_be_logged_stops_the_run(db, bundle, monkeypat
     model, seen = scripted(topic("payments-nsf-handling"), CFS, ("final", record(GOOD)))
     out = run(db, bundle, model)
     assert out.status == FAILED and len(seen) == 1
+
+
+def test_output_instructions_show_the_record_not_the_schema_frame(bundle):
+    from core import agent_context, reasoning
+    schema = reasoning.record_schema(bundle, [CHECK])
+    template = agent_context.output_template(schema)
+    text = template.format(schema='{"type": "object"}')  # how Pydantic AI fills it
+    assert "it is not the answer" in text and '{"type": "object"}' in text
+    skeleton = text[text.index("{\n"):text.index("\n}") + 2]
+    assert list(json.loads(skeleton.replace("[ ... ]", "[]").replace('"..."', '""')
+                           .replace("{ ... }", "{}"))) == list(schema["properties"])
+
+
+def test_a_quoted_null_matches_only_a_null_field(schema, bundle):
+    results = {**RESULTS, "r3": {"invoices": [{"invoice_id": 2, "refund": None, "paid": "0"}]}}
+    assert reasoning.check_record(record([cite("r3", "invoices.0.refund", None)]), schema, results, bundle) == []
+    errors = reasoning.check_record(record([cite("r3", "invoices.0.paid", None)]), schema, results, bundle)
+    assert any("doesn't hold the quoted value" in e for e in errors)
+
+
+def test_numbers_and_booleans_are_cited_as_the_result_holds_them(schema, bundle):
+    results = {**RESULTS, "r3": {"invoices": [{"invoice_id": 11919233, "refunded": True, "total": "30.00"}]}}
+    ok = [cite("r3", "invoices.0.invoice_id", 11919233), cite("r3", "invoices.0.refunded", True),
+          cite("r3", "invoices.0.total", 30)]
+    assert reasoning.check_record(record(ok), schema, results, bundle) == []
+    errors = reasoning.check_record(record([cite("r3", "invoices.0.refunded", False)]), schema, results, bundle)
+    assert any("doesn't hold the quoted value" in e for e in errors)
+
+
+def test_schema_errors_dont_hide_the_other_problems(schema, bundle):
+    bad = record([cite("r2", "amount_due", "0"), cite("r2", "total", {"amount": "61.50"})])  # an object isn't a cited value
+    bad["hypotheses"] = []  # and the known cause has no verdict
+    errors = reasoning.check_record(bad, schema, RESULTS, bundle)
+    assert any(e.startswith("schema:") for e in errors)
+    assert any("no verdict on known cause cc-guard" in e for e in errors)
+
+
+def test_a_record_too_broken_to_read_gets_its_schema_errors_only(schema, bundle):
+    errors = reasoning.check_record({"observations": "none"}, schema, RESULTS, bundle)
+    assert errors and all(e.startswith("schema:") for e in errors)
+
+
+def test_every_check_in_the_case_needs_a_diagnosis(bundle):
+    both = reasoning.record_schema(bundle, [CHECK, "no-nsf-on-refunded-invoice"])
+    errors = reasoning.check_record(record(GOOD), both, RESULTS, bundle)  # diagnoses only CHECK
+    assert errors == ["diagnoses: no diagnosis for no-nsf-on-refunded-invoice; add one, with kind not_settled if "
+                      "the evidence can't settle it"]
+
+
+def test_a_list_may_be_quoted_whole_only_exactly(schema, bundle):
+    results = {**RESULTS, "r3": {"nsf_invoice_ids": [11919233]}}
+    assert reasoning.check_record(record([cite("r3", "nsf_invoice_ids", [11919233])]), schema, results, bundle) == []
+    errors = reasoning.check_record(record([cite("r3", "nsf_invoice_ids", [11868556])]), schema, results, bundle)
+    assert any("doesn't hold the quoted value" in e for e in errors)

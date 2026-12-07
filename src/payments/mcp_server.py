@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.cases import CaseStore
 from core.tool_guard import DEFAULT_CALL_CAP, CaseGuard, Refused
+from payments.records import invoice_view, text
 from payments.sources import FixtureSource, PaymentsSource
 
 DOMAIN = "payments"
@@ -191,10 +192,6 @@ class PayQueueLogs(_Out):
     provenance: Provenance
 
 
-def _s(value: Any) -> str | None:
-    return None if value is None else str(value)
-
-
 def build_server(store: CaseStore, source: PaymentsSource, caller: str, run_id: str,
                  call_cap: int = DEFAULT_CALL_CAP):
     guard = CaseGuard(store, DOMAIN, caller, run_id, call_cap)
@@ -248,9 +245,7 @@ def build_server(store: CaseStore, source: PaymentsSource, caller: str, run_id: 
             pairs = source.invoices_on(cfs_invoice_number)
             return InvoiceEvidence(
                 cfs_invoice_number=cfs_invoice_number,
-                invoices=[InvoiceOut(invoice_id=i.id, account=i.account, payment_method=i.payment_method,
-                                     status=i.status, total=str(i.total), paid=_s(i.paid), refund=_s(i.refund),
-                                     reference_status=r.status) for i, r in pairs],
+                invoices=[InvoiceOut(**invoice_view(i, r)) for i, r in pairs],
                 applied_credits=[AppliedCreditOut(application_id=a.application_id, credit_memo=a.credit_memo,
                                                   invoice_id=a.invoice_id, amount=str(a.amount))
                                  for a in source.applied_credits(cfs_invoice_number)],
@@ -267,7 +262,7 @@ def build_server(store: CaseStore, source: PaymentsSource, caller: str, run_id: 
             own_number(case, cfs_invoice_number)
             cfs = source.cfs_invoice(cfs_invoice_number)
             return CfsRecords(cfs_invoice_number=cfs_invoice_number, found=cfs is not None,
-                              total=_s(cfs and cfs.total), amount_due=_s(cfs and cfs.amount_due),
+                              total=text(cfs and cfs.total), amount_due=text(cfs and cfs.amount_due),
                               provenance=prov("payments.cfs.v1"))
         return guarded("get_cfs_records", case_id, purpose,
                           {"case_id": case_id, "cfs_invoice_number": cfs_invoice_number}, run)
@@ -288,8 +283,8 @@ def build_server(store: CaseStore, source: PaymentsSource, caller: str, run_id: 
                 rows=[SettlementRowOut(file=r.file, file_processed=source.settlement_file(r.file).processed,
                                        record_type=r.record_type, source_txn=r.source_txn,
                                        target_type=r.target_type, target_status=r.target_status,
-                                       application_amount=_s(r.application_amount),
-                                       application_date=_s(r.application_date), application_id=r.application_id)
+                                       application_amount=text(r.application_amount),
+                                       application_date=text(r.application_date), application_id=r.application_id)
                       for r in rows],
                 provenance=prov("payments.settlement.v1"))
         return guarded("get_settlement_rows", case_id, purpose,
@@ -308,7 +303,7 @@ def build_server(store: CaseStore, source: PaymentsSource, caller: str, run_id: 
             return PayQueueLogs(cfs_invoice_number=cfs_invoice_number,
                                 entries=[LogEntryOut(template=e.template, level=e.level, file=e.file,
                                                      invoice_number=e.invoice_number,
-                                                     receipt_number=e.receipt_number, at=_s(e.at))
+                                                     receipt_number=e.receipt_number, at=text(e.at))
                                          for e in entries],
                                 provenance=prov("payments.logs.v1"))
         return guarded("search_pay_queue_logs", case_id, purpose,

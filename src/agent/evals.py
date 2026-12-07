@@ -23,7 +23,7 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from pydantic_ai.models import Model  # noqa: E402
 
-from agent.config import AgentConfig, check_served_digest, load_config  # noqa: E402
+from agent.config import AgentConfig, load_config  # noqa: E402
 from agent.runtime import build_model, run_case, server_client  # noqa: E402
 from core.audit import DecisionLog  # noqa: E402
 from core.grading import grade, pass_k  # noqa: E402
@@ -36,8 +36,7 @@ def run_suite(replays: list[Any], bundle: Bundle, config: AgentConfig, model_for
               out: Path, repo: Path = REPO) -> dict[str, Any]:
     out.mkdir(parents=True, exist_ok=True)
     m = config.model
-    report: dict[str, Any] = {"model": m.name, "digest": m.digest or None, "server": m.server,
-                              "location": m.location or "local", "bundle_hash": bundle.hash, "k": k,
+    report: dict[str, Any] = {"model": m.name, "location": m.location, "bundle_hash": bundle.hash, "k": k,
                               "served_as": [], "replays": [], "skipped": []}
     for replay in replays:
         if replay.skip:
@@ -82,9 +81,8 @@ def run_suite(replays: list[Any], bundle: Bundle, config: AgentConfig, model_for
 
 def render(report: dict[str, Any]) -> str:
     lines = [f"# Agent eval: {report['model']}", "",
-             (f"Digest `{report['digest']}`" if report.get("digest") else
-              f"Server {report.get('server')} ({report.get('location')}), weights not pinned; served as "
-              f"{', '.join(report.get('served_as') or []) or 'unknown'}") +
+             f"Vertex AI ({report.get('location')}); served as "
+             f"{', '.join(report.get('served_as') or []) or 'unknown'}" +
              f", bundle `{report['bundle_hash'][:12]}`, k = {report['k']}.", "",
              "| Replay | Check | pass^k | Passes | Mean s | Mean tokens in/out | Topics fetched | Failures |",
              "|---|---|---|---|---|---|---|---|"]
@@ -111,7 +109,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, default=REPO / "runs/evals" / time.strftime("%Y%m%d-%H%M%S"))
     args = parser.parse_args(argv)
     config = load_config(args.config)
-    check_served_digest(config.model)
     bundle = load_bundle(REPO, args.domain)
     replays = importlib.import_module(f"{args.domain}.replays").load_replays(REPO)
     if args.replay:

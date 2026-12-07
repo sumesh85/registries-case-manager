@@ -2,8 +2,8 @@
 checks and the wall-time budget are ours. Nothing it proposes is executed.
 
 The domain's MCP server runs as a stdio subprocess for the run. The final answer is the reasoning record as JSON
-text (prompted output), not a tool call: Ollama's Gemma 4 tool-call parser fails on the large nested record
-(docs/notes/gemma4-serving.md). A reply that isn't valid JSON and a rejected record share one repair attempt,
+text (prompted output), not a tool call: Gemma 4's tool-call parsing failed on the large nested record
+in the serving spike. A reply that isn't valid JSON and a rejected record share one repair attempt,
 which Pydantic AI enforces; then the case goes to staff.
 
 Every model call, knowledge fetch and the run's start and end go to the decision log (the MCP server logs its own
@@ -26,19 +26,18 @@ from fastmcp.client.transports import StdioTransport
 from pydantic_ai import Agent, ModelRetry, capture_run_messages
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.capabilities.instrumentation import Instrumentation
-from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior, UsageLimitExceeded
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.models import Model
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.models.instrumented import InstrumentationSettings
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.output import PromptedOutput, StructuredDict
-from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from agent.config import AgentConfig, is_cloud, vertex_base_url
+from agent.config import AgentConfig, vertex_base_url
 from core import agent_context, reasoning
 from core.audit import AuditUnavailable, DecisionLog, digest
 from core.knowledge import Bundle
@@ -67,15 +66,6 @@ class RunOutcome:
         return json.dumps(asdict(self), indent=2, default=str)
 
 
-def ollama_model(config: AgentConfig, http_client: Any = None) -> Model:
-    provider = OllamaProvider(base_url=config.model.base_url, http_client=http_client)
-    # Ollama's MLX runner answers 501 to any JSON or JSON-schema response format, so prompted output must not ask
-    # for one; the record is validated by our checks instead (docs/notes/gemma4-serving.md).
-    profile = {**provider.model_profile(config.model.name), "supports_json_object_output": False,
-               "supports_json_schema_output": False}
-    return OpenAIChatModel(config.model.name, provider=provider, profile=profile)
-
-
 CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 
 
@@ -101,8 +91,8 @@ def google_token_provider(credentials: Any = None):
 
 
 def vertex_model(config: AgentConfig, token_provider: Any = None, http_client: Any = None) -> Model:
-    """Gemma 4 on Vertex AI through its OpenAI-compatible endpoint: same adapter and prompted JSON output as Ollama;
-    only the base URL, model name and authentication differ (design D2)."""
+    """Gemma 4 on Vertex AI through its OpenAI-compatible endpoint, with prompted JSON output: Vertex is asked for no
+    JSON mode, and the record is validated by our checks instead (design D2)."""
     from openai import AsyncOpenAI
 
     client = AsyncOpenAI(base_url=vertex_base_url(config.model), api_key=token_provider or google_token_provider(),
@@ -114,12 +104,13 @@ def vertex_model(config: AgentConfig, token_provider: Any = None, http_client: A
 
 
 def build_model(config: AgentConfig) -> Model:
-    return vertex_model(config) if config.model.server == "vertex" else ollama_model(config)
+    return vertex_model(config)
 
 
 def model_settings(config: AgentConfig) -> OpenAIChatModelSettings:
     m = config.model
-    # No client-side retries: a timed-out request is a failed call, never silently sent again.
+    # No retries in the client library: a failed request is never silently sent again. The one exception, a
+    # rate-limit refusal, is retried once by LoggedModel, where both calls are logged.
     settings = OpenAIChatModelSettings(max_tokens=m.max_tokens_per_call, temperature=m.temperature, seed=m.seed,
                                        timeout=m.request_timeout_seconds, max_retries=0)
     if m.reasoning_effort:
@@ -132,22 +123,34 @@ def server_client(command: list[str], cwd: str | None = None) -> Client:
 
 
 class LoggedModel(WrapperModel):
-    """Logs every model call (hashes of what was sent and returned, tokens, outcome) before the run goes on."""
+    """Logs every model call (hashes of what was sent and returned, tokens, outcome) before the run goes on.
 
-    def __init__(self, wrapped: Model, log: DecisionLog, run_id: str, case_id: int):
+    A rate-limit refusal (HTTP 429) is sent once more after `rate_limit_retry_seconds`; any other failure, and a
+    second refusal, ends the call. Both attempts are logged, and the wait counts against the run's wall time."""
+
+    def __init__(self, wrapped: Model, log: DecisionLog, run_id: str, case_id: int,
+                 rate_limit_retry_seconds: float = 30):
         super().__init__(wrapped)
         self.log, self.run_id, self.case_id = log, run_id, case_id
+        self.rate_limit_retry_seconds = rate_limit_retry_seconds
         self.served_as: set[str] = set()  # model names the server reported; the only pin a provider-hosted model has
 
     async def request(self, messages, model_settings, model_request_parameters):
         body = {"model": self.wrapped.model_name, "input_hash": digest(ModelMessagesTypeAdapter.dump_python(
             messages, mode="json"))}
-        try:
-            response = await super().request(messages, model_settings, model_request_parameters)
-        except Exception as exc:
-            self.log.append("model_call", self.run_id, {**body, "outcome": "error", "error": type(exc).__name__},
-                            self.case_id)
-            raise
+        for attempt in (1, 2):
+            try:
+                response = await super().request(messages, model_settings, model_request_parameters)
+                break
+            except Exception as exc:
+                retry = attempt == 1 and isinstance(exc, ModelHTTPError) and exc.status_code == 429
+                self.log.append("model_call", self.run_id, {
+                    **body, "outcome": "error", "error": type(exc).__name__,
+                    "status_code": getattr(exc, "status_code", None),
+                    "retry_in_seconds": self.rate_limit_retry_seconds if retry else None}, self.case_id)
+                if not retry:
+                    raise
+                await asyncio.sleep(self.rate_limit_retry_seconds)
         if response.model_name:
             self.served_as.add(response.model_name)
         self.log.append("model_call", self.run_id, {
@@ -170,18 +173,16 @@ async def _logged_run(case_id: int, bundle: Bundle, config: AgentConfig, client:
                       log: DecisionLog, tracer_provider: Any, run_id: str | None) -> RunOutcome:
     outcome = RunOutcome(run_id=run_id or str(uuid.uuid4()), case_id=case_id, status=HANDED_TO_STAFF)
     m = config.model
-    outcome.provenance = {"bundle_hash": bundle.hash, "model": m.name, "digest": m.digest or None,
-                          "server": m.server, "location": m.location if is_cloud(m) else "local",
-                          "weights_pinned": bool(m.digest), "served_as": [], "budgets": asdict(config.budgets)}
+    outcome.provenance = {"bundle_hash": bundle.hash, "model": m.name, "location": m.location, "served_as": [],
+                          "budgets": asdict(config.budgets)}
     started = time.monotonic()
     try:
         log.append("agent_run_started", outcome.run_id, {
-            "bundle_hash": bundle.hash, "model": m.name, "digest": m.digest or None, "server": m.server,
-            "location": outcome.provenance["location"], "config_hash": digest(asdict(config))}, case_id)
+            "bundle_hash": bundle.hash, "model": m.name, "location": m.location, "config_hash": digest(asdict(config))}, case_id)
     except AuditUnavailable as exc:
         outcome.status, outcome.reason = FAILED, str(exc)
         return outcome
-    logged = LoggedModel(model, log, outcome.run_id, case_id)
+    logged = LoggedModel(model, log, outcome.run_id, case_id, m.rate_limit_retry_seconds)
     try:
         await _investigate(outcome, case_id, bundle, config, client, logged, log, tracer_provider)
     except AuditUnavailable as exc:
@@ -273,7 +274,8 @@ async def _investigate(outcome: RunOutcome, case_id: int, bundle: Bundle, config
             model,
             instructions=instructions,
             output_type=PromptedOutput(StructuredDict(schema, name="reasoning_record"),
-                                       description="The reasoning record for the case."),
+                                       description="The reasoning record for the case.",
+                                       template=agent_context.output_template(schema)),
             toolsets=toolsets,
             model_settings=model_settings(config),
             retries={"tools": config.budgets.tool_retries, "output": 1},  # one shared repair attempt
@@ -306,7 +308,7 @@ def cloud_refusal(config: AgentConfig, case: dict[str, Any]) -> str | None:
     """Why a cloud model may not run this case, or None. Cloud models see fixture data only until PI curation and a
     privacy decision allow more; the case's source is what the domain server reports."""
     source = (case.get("provenance") or {}).get("source") or ""
-    if is_cloud(config.model) and not source.startswith("fixture:"):
+    if not source.startswith("fixture:"):
         return f"a cloud model may only run fixture cases; this case is from {source.split(':')[0] or 'an unknown source'}"
     return None
 

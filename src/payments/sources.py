@@ -55,6 +55,9 @@ class FixtureSource:
         data = json.loads(path.read_text(encoding="utf-8"))
         self.meta = {k: data[k] for k in ("incident", "provenance") if k in data}
         self.name = f"fixture:{data.get('incident', path.stem)}"
+        # What a detector run over this fixture uses: its point in time and its settlement files as new input.
+        self.as_of = datetime.fromisoformat(data["as_of"])
+        self.new_input = {"files": [f["key"] for f in data["files"]]}
         self._files = {
             f["key"]: SettlementFile(f["key"], f["processed"], _dt(f.get("processed_on"))) for f in data["files"]
         }

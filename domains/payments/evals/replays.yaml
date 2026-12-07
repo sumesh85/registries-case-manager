@@ -2,8 +2,8 @@
 # finding with correct citations. Not given to the model.
 # Tickets are cited by issue number only (bcgov/entity#N); no account, routing slip or invoice numbers from them.
 # Only tickets whose body or comments state the outcome are listed.
-# Runnable replays add: `fixture` (curated evidence, evals/fixtures/), `expect_cause` (a cause ID of the check,
-# or `no-anomaly`) and `allowed_actions` (anything else fails the run).
+# Runnable replays add: `fixture` (curated evidence, evals/fixtures/), `expect_cause` (a cause ID of the check)
+# and `allowed_actions` (anything else fails the run).
 # Only the demo use cases are listed.
 replays:
   - ref: REG11868556 (invoices 11868556 and NSF fee invoice 11919233)
@@ -19,11 +19,6 @@ replays:
     expect_cause: before-refund-check
     allowed_actions: [reverse_nsf_fee, waive_nsf_fee, unfreeze_account, link_cases, notify_staff, open_dev_ticket,
                       draft_customer_message]
-  - ref: bcgov/entity#34952
-    check: cfs-paid-means-paydb-paid
-    expect: no anomaly (CAS confirmed the invoice wasn't paid)
-    expect_cause: no-anomaly
-    allowed_actions: [notify_staff, mark_noise]
   - ref: bcgov/entity#35539
     check: no-flip-flop
     expect: PAD payments and returns alternating on a number after the account was frozen

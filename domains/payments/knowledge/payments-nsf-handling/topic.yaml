@@ -2,7 +2,7 @@
 id: nsf-handling
 title: NSF handling (PAD returns)
 domain: payments
-as_of: "2026-11-02"
+as_of: "2026-12-07"
 
 how_it_works: |
   A returned PAD debit arrives as a settlement row (`PADR`/`PAYR`, or Not PAID; reason code e.g. 901
@@ -11,7 +11,8 @@ how_it_works: |
   1. Ignores it if the CFS invoice number already has a FAILED payment or an NSF record.
   2. Takes the invoices with a COMPLETED reference on the number. Invoices fully refunded to a credit memo
      that is still unused are left alone (CAS applies that credit memo instead). If every invoice was
-     refunded this way, nothing else happens.
+     refunded this way, nothing else happens. pay-queue has had this refund check since 2026-10-26. Returns
+     processed before then went on to steps 3 to 5 even when the invoices were refunded.
   3. Sets the PAD CFS account to FREEZE, sets `has_nsf_invoices`, tells CFS to stop PAD, and sends a lock
      message to auth, which sets the account to `NSF_SUSPENDED`.
   4. Puts the remaining invoices back to unpaid: reference ACTIVE, receipt removed, SETTLEMENT_SCHED,
@@ -32,13 +33,6 @@ how_it_works: |
   the invoice CREDITED. A partial refund leaves it PAID. CAS later applies the credit memo to an invoice,
   which the settlement file carries as a `CMAP` row and pay-db records in `applied_credits`.
 
-  Known quirks today:
-  - If CAS instead reports the number fully paid through a settlement row (e.g. a credit memo applied with
-    `CMAP`), pay-db settles nothing (the fee invoice is a credit card invoice; see settlement
-    reconciliation), and nothing clears the freeze or unlocks the account.
-  - A genuine second return on the same CFS invoice number is ignored by step 1.
-  - An invoice refunded for less than its total gets the full NSF treatment.
-
 checks:
   - id: no-nsf-on-refunded-invoice
     title: No NSF on refunded invoices
@@ -47,16 +41,4 @@ checks:
     causes:
       - id: before-refund-check
         cause: "The return was processed before the refund check existed in pay-queue."
-        confirm: "The NSF record is dated before the refund check was deployed."
-      - id: partial-refund
-        cause: "The refund was partial, which today gets the full NSF treatment."
-        confirm: "The invoice's refund is less than its total."
-
-  - id: return-reverts-invoices
-    title: Return reverts the invoices
-    check: After a returned PAD debit, each affected invoice not refunded is unsettled with paid 0, unless a later payment settled it.
-    within: P1D
-    why: pay-db shows paid invoices the bank took back.
-    causes:
-      - cause: "The account was already frozen and an older pay-queue dropped the return."
-        confirm: "The invoice is still PAID and the file was applied before the fix merged on 2026-10-27 was deployed."
+        confirm: "The return's settlement row is dated before 2026-10-26."

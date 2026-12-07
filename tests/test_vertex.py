@@ -1,5 +1,5 @@
 """Gemma 4 on Vertex AI (add-investigator-agent design D2, tasks 1.6 and 1.7): configuration checks, short-lived
-tokens against a stub endpoint, no client retries, the served model name on the run, and fixture cases only.
+tokens against a stub endpoint, one logged retry of a rate-limit refusal and no other, the served model name on the run, and fixture cases only.
 No call reaches Google."""
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelAPIError
 
 from agent.config import AgentConfig, Budgets, ConfigRefused, ModelConfig, load_config, vertex_base_url
-from agent.runtime import ACCEPTED, cloud_refusal, google_token_provider, run_case, server_client, \
-    vertex_model
+from agent.runtime import ACCEPTED, LoggedModel, cloud_refusal, google_token_provider, run_case, \
+    server_client, vertex_model
 from core.audit import DecisionLog
 from core.cases import CaseStore
 from core.detectors import run_detector
@@ -29,7 +29,7 @@ PROJECT = "test-project"
 
 
 def vertex(location: str = "global") -> AgentConfig:
-    return AgentConfig(model=ModelConfig(name="google/gemma-4-26b-a4b-it-maas", server="vertex", location=location,
+    return AgentConfig(model=ModelConfig(name="google/gemma-4-26b-a4b-it-maas", location=location,
                                          project=PROJECT, seed=42, reasoning_effort=None),
                        budgets=Budgets(), cloud_allowlist=(("aiplatform.googleapis.com", "global"),))
 
@@ -43,7 +43,7 @@ def write(tmp_path, model: dict, local: dict | None = None, allow=({"host": "aip
     return path
 
 
-VERTEX = {"server": "vertex", "name": "google/gemma-4-26b-a4b-it-maas", "location": "global"}
+VERTEX = {"name": "google/gemma-4-26b-a4b-it-maas", "location": "global"}
 
 
 # ---- configuration ----------------------------------------------------------------------------------------------
@@ -52,8 +52,8 @@ VERTEX = {"server": "vertex", "name": "google/gemma-4-26b-a4b-it-maas", "locatio
 def test_committed_vertex_config_loads_with_a_local_project(tmp_path):
     local = tmp_path / "local.yaml"
     local.write_text("gcp_project: test-project\n")
-    config = load_config(REPO / "config/agent.vertex.yaml", local=local)
-    assert config.model.project == "test-project" and config.model.server == "vertex"
+    config = load_config(REPO / "config/agent.yaml", local=local)
+    assert config.model.project == "test-project"
     assert vertex_base_url(config.model) == ("https://aiplatform.googleapis.com/v1/projects/test-project/locations/"
                                              "global/endpoints/openapi")
 
@@ -119,21 +119,64 @@ def test_each_call_carries_a_short_lived_token_refreshed_when_it_expires():
     assert seen == ["Bearer token-1", "Bearer token-2"] and creds.refreshes == 2
 
 
-def test_quota_refusal_is_not_retried():
+def stub_vertex(statuses: list[int]):
+    """A Vertex model on a stub endpoint answering with `statuses` in turn (200 is a completion); returns the
+    model and the list of calls made."""
     calls = []
 
     def handler(request):
-        calls.append(1)
-        return httpx2.Response(429, json={"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+        status = statuses[min(len(calls), len(statuses) - 1)]
+        calls.append(status)
+        if status == 200:
+            return httpx2.Response(200, json=completion())
+        return httpx2.Response(status, json={"error": {"code": status, "message": "request queue is full",
+                                                       "status": "RESOURCE_EXHAUSTED"}})
 
     async def token():
         return "t"
 
-    model = vertex_model(vertex(), token_provider=token,
-                         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    return vertex_model(vertex(), token_provider=token,
+                        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler))), calls
+
+
+def logged(tmp_path, model):
+    CaseStore(tmp_path / "cases.db").close()
+    log = DecisionLog.open(tmp_path / "cases.db")
+    return LoggedModel(model, log, "run-r", 1, rate_limit_retry_seconds=0), log
+
+
+def test_the_client_library_sends_nothing_again():
+    model, calls = stub_vertex([429])
     with pytest.raises(ModelAPIError):
         asyncio.run(Agent(model).run("hi"))
-    assert len(calls) == 1
+    assert calls == [429]
+
+
+def test_a_rate_limit_refusal_is_retried_once_and_both_calls_are_logged(tmp_path):
+    model, calls = stub_vertex([429, 200])
+    wrapped, log = logged(tmp_path, model)
+    assert asyncio.run(Agent(wrapped).run("hi")).output == "hello"
+    entries = log.entries("model_call")
+    assert calls == [429, 200]
+    assert [(e["outcome"], e.get("status_code"), e.get("retry_in_seconds")) for e in entries] == [
+        ("error", 429, 0), ("ok", None, None)]
+
+
+def test_a_second_rate_limit_refusal_ends_the_call(tmp_path):
+    model, calls = stub_vertex([429, 429, 200])
+    wrapped, log = logged(tmp_path, model)
+    with pytest.raises(ModelAPIError):
+        asyncio.run(Agent(wrapped).run("hi"))
+    assert calls == [429, 429]
+    assert [e["retry_in_seconds"] for e in log.entries("model_call")] == [0, None]
+
+
+def test_other_failures_are_not_retried(tmp_path):
+    model, calls = stub_vertex([503, 200])
+    wrapped, log = logged(tmp_path, model)
+    with pytest.raises(ModelAPIError):
+        asyncio.run(Agent(wrapped).run("hi"))
+    assert calls == [503]
 
 
 def test_vertex_model_asks_for_no_json_mode():
@@ -151,9 +194,6 @@ def test_cloud_model_refuses_a_case_not_from_a_fixture():
     assert cloud_refusal(vertex(), {"provenance": {"source": "fixture:REG11868556"}}) is None
     assert "fixture" in cloud_refusal(vertex(), {"provenance": {"source": "test:pay-db"}})
     assert "fixture" in cloud_refusal(vertex(), {})
-    local = AgentConfig(model=ModelConfig(name="gemma4:12b", digest="0" * 64, base_url="http://localhost:11434/v1"),
-                        budgets=Budgets())
-    assert cloud_refusal(local, {"provenance": {"source": "test:pay-db"}}) is None
 
 
 @pytest.fixture
@@ -177,8 +217,7 @@ def test_fixture_case_runs_on_the_cloud_config_and_records_where_and_as_what(db,
         log.db.close()
     assert out.status == ACCEPTED, (out.reason, out.rejections)
     p = out.provenance
-    assert p["server"] == "vertex" and p["location"] == "global" and p["weights_pinned"] is False
-    assert p["digest"] is None and p["served_as"]
+    assert p["location"] == "global" and p["served_as"]
     log = DecisionLog.open(db)
     try:
         started = [json.loads(r[0]) for r in log.db.execute("SELECT body FROM audit_log WHERE kind = 'agent_run_started'")]

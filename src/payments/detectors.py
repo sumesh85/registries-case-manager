@@ -11,6 +11,7 @@ from typing import Any
 
 from core.detectors import Detector, RunContext
 from payments.records import (
+    CMAP,
     FULLY_PAID,
     NOT_PAID,
     PAD_TYPES,
@@ -22,6 +23,7 @@ from payments.records import (
     Invoice,
     InvoiceReference,
     SettlementRow,
+    invoice_view,
 )
 
 _DURATION = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$")
@@ -80,7 +82,8 @@ def _cfs_paid_inspect(ctx: RunContext, number: str) -> dict[str, Any] | None:
     within = parse_within(ctx.check.get("within"))
     if paid_on and within and ctx.as_of.date() - paid_on < within:
         return None
-    return {"invoices_on_number": invoices, "cfs_invoice": cfs, "fully_paid_history": history}
+    return {"invoices_on_number": [invoice_view(i, r) for i, r in invoices], "cfs_invoice": cfs,
+            "fully_paid_history": history}
 
 
 # ---- no-nsf-on-refunded-invoice ---------------------------------------------------------------------------------
@@ -97,17 +100,26 @@ def _refunded_nsf_candidates(ctx: RunContext) -> list[str]:
 
 
 def _refunded_nsf_inspect(ctx: RunContext, number: str) -> dict[str, Any] | None:
-    # Whether the refund's credit memo was still unused when the return arrived isn't in the curated records;
-    # the agent checks it from the applied credits and the settlement rows.
     nsf = ctx.source.nsf_records(number)
     pad = [(inv, ref) for inv, ref in ctx.source.invoices_on(number) if inv.payment_method == "PAD"]
-    if not nsf or not pad or not all(inv.refund for inv, _ in pad):  # a partial refund is one of the causes
+    if not nsf or not pad or not all(inv.refund for inv, _ in pad):  # any refund, partial included
+        return None
+    rows = [row for row in ctx.source.history(number) if row.target_type == "INV"]
+    returned = min((r.application_date for r in rows if is_return(r) and r.application_date), default=None)
+    credits = ctx.source.applied_credits(number)
+    # A credit memo is unused at the return if no CMAP row applied it before the return's date.
+    first_applied = {memo: min((r.application_date for r in rows if r.record_type == CMAP and r.source_txn == memo
+                                and r.application_date), default=None)
+                     for memo in dict.fromkeys(c.credit_memo for c in credits)}
+    if returned and any(d and d < returned for d in first_applied.values()):
         return None
     return {
-        "invoices_on_number": ctx.source.invoices_on(number),
+        "invoices_on_number": [invoice_view(i, r) for i, r in ctx.source.invoices_on(number)],
         "nsf_records": nsf,
-        "applied_credits": ctx.source.applied_credits(number),
-        "settlement_rows": [row for row in ctx.source.history(number) if row.target_type == "INV"],
+        "return_date": returned.isoformat() if returned else None,
+        "credit_memos_first_applied": {m: d.isoformat() if d else None for m, d in first_applied.items()},
+        "applied_credits": credits,
+        "settlement_rows": rows,
     }
 
 

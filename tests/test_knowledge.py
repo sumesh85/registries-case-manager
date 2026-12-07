@@ -17,21 +17,6 @@ def test_bundle_hash_is_stable():
     assert load_bundle(REPO, "payments").hash == load_bundle(REPO, "payments").hash
 
 
-def test_knowledge_for_a_check_is_the_primer_and_its_topic_only(bundle):
-    for check in ("cfs-paid-means-paydb-paid", "no-flip-flop"):
-        names = [s.name for s in bundle.knowledge_for_check(check)]
-        assert names == ["payments-primer", "payments-settlement-reconciliation"]
-
-
-def test_see_also_is_no_longer_part_of_a_topic(repo_copy):
-    topic = repo_copy / "domains/payments/knowledge/payments-settlement-reconciliation/topic.yaml"
-    text = topic.read_text()
-    topic.write_text(text.replace("  - id: no-flip-flop\n", "  - id: no-flip-flop\n    see_also: [no-nsf-on-refunded-invoice]\n", 1))
-    assert topic.read_text() != text
-    with pytest.raises(KnowledgeError):
-        load_bundle(repo_copy, "payments")
-
-
 def test_script_in_a_skill_is_refused(repo_copy):
     scripts = repo_copy / "domains/payments/knowledge/payments-nsf-handling/scripts"
     scripts.mkdir()
@@ -43,7 +28,7 @@ def test_script_in_a_skill_is_refused(repo_copy):
 def test_check_without_why_is_refused(repo_copy):
     topic = repo_copy / "domains/payments/knowledge/payments-settlement-reconciliation/topic.yaml"
     text = topic.read_text()
-    line = "    why: A missing or half-applied file means payments CAS has settled never reach pay-db.\n"
+    line = "    why: The customer has paid but pay-db still shows money owing; accounts can stay frozen.\n"
     assert line in text
     topic.write_text(text.replace(line, ""))
     with pytest.raises(KnowledgeError, match="why"):
@@ -66,6 +51,6 @@ def test_code_location_in_a_topic_is_refused(repo_copy):
 
 def test_duplicate_cause_id_is_refused(repo_copy):
     topic = repo_copy / "domains/payments/knowledge/payments-settlement-reconciliation/topic.yaml"
-    topic.write_text(topic.read_text().replace("id: file-not-applied", "id: cc-guard"))
+    topic.write_text(topic.read_text().replace("      - id: cc-guard\n", "      - id: cc-guard\n        cause: x\n        confirm: y\n      - id: cc-guard\n"))
     with pytest.raises(KnowledgeError, match="cfs-paid-means-paydb-paid: duplicate cause ID"):
         load_bundle(repo_copy, "payments")

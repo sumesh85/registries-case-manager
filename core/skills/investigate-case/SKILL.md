@@ -25,7 +25,9 @@ every action you propose is checked and carried out by others after staff approv
 2. **Test every known cause.** For each check, test each known cause's `confirm` condition against the
    evidence and record a verdict: `holds` (cite the evidence for it), `does_not_hold` (cite the evidence
    against it) or `unknown` (the evidence can't settle it). A record without a verdict on each known cause
-   is rejected. The detector's evidence is a starting point, not a conclusion.
+   is rejected. The `confirm` condition alone decides the verdict: if the evidence meets it, the cause
+   holds, even when another check's cause explains part of the case. Diagnose each check on its own. The
+   detector's evidence is a starting point, not a conclusion.
 3. **If no known cause holds,** use `how_it_works` to look for an explanation the topic doesn't list.
    Name it as a new cause, with the condition that would confirm it.
 4. **Gather only what you need.** Call tools to settle a question, not to collect everything. Stop when

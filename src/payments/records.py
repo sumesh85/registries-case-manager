@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 # Settlement record types and target statuses, as pay-queue spells them.
-PADP, PADR, PAYR, BOLP, EFTP = "PADP", "PADR", "PAYR", "BOLP", "EFTP"
-ONAC, CMAP, DRWP, ADJS, EFTR = "ONAC", "CMAP", "DRWP", "ADJS", "EFTR"
+PADP, PADR, PAYR, CMAP = "PADP", "PADR", "PAYR", "CMAP"
 PAD_TYPES = {PADP, PADR, PAYR}
-FULLY_PAID, PARTIALLY_PAID, NOT_PAID, ON_ACCOUNT = "fully paid", "partially paid", "not paid", "on account"
+FULLY_PAID, PARTIALLY_PAID, NOT_PAID = "fully paid", "partially paid", "not paid"
 
 SETTLED = {"PAID", "CREDITED"}
 
@@ -31,6 +31,17 @@ class InvoiceReference:
     invoice_id: int
     cfs_invoice_number: str
     status: str  # ACTIVE, COMPLETED, CANCELLED
+
+
+def invoice_view(invoice: Invoice, reference: InvoiceReference) -> dict[str, Any]:
+    """One invoice with its reference's status, as tools and case evidence show it."""
+    return {"invoice_id": invoice.id, "account": invoice.account, "payment_method": invoice.payment_method,
+            "status": invoice.status, "total": str(invoice.total), "paid": text(invoice.paid),
+            "refund": text(invoice.refund), "reference_status": reference.status}
+
+
+def text(value: Any) -> str | None:
+    return None if value is None else str(value)
 
 
 @dataclass(frozen=True)
